@@ -35,7 +35,20 @@ steps:
         apt-get install -y --no-install-recommends gnupg
         mkdir -p /workspace/.m2/repository
         mvn clean install -q \
-          spring-boot:build-image \
+          -Dmaven.repo.local=/workspace/.m2/repository \
+          -Dmaven.test.skip=true \
+          -Drevision=${_VERSION} \
+          -Dgpg.passphrase="$${MAVEN_DBPXY_GPG_PASSWORD}"
+        mvn spring-boot:build-image -q \
+          -Dspring-boot.build-image.imagePlatform=linux/amd64 \
+          -Dspring-boot.build-image.imageName=dbpxy-server:${_VERSION}-amd64 \
+          -Dmaven.repo.local=/workspace/.m2/repository \
+          -Dmaven.test.skip=true \
+          -Drevision=${_VERSION} \
+          -Dgpg.passphrase="$${MAVEN_DBPXY_GPG_PASSWORD}"
+        mvn spring-boot:build-image -q \
+          -Dspring-boot.build-image.imagePlatform=linux/arm64 \
+          -Dspring-boot.build-image.imageName=dbpxy-server:${_VERSION}-arm64 \
           -Dmaven.repo.local=/workspace/.m2/repository \
           -Dmaven.test.skip=true \
           -Drevision=${_VERSION} \
@@ -64,10 +77,11 @@ steps:
     args:
       - '-c'
       - |
-        docker build --tag dbpxy:${_VERSION} --build-arg VERSION=${_VERSION} --file dbpxy-server/Dockerfile dbpxy-server
-        docker save dbpxy:${_VERSION} -o /workspace/dbpxy.tar
-        docker tag dbpxy:${_VERSION} ${_GCP_REGION}-docker.pkg.dev/${_GCP_PROJECT_ID}/${_DOCKER_REPOSITORY}/dbpxy:${_VERSION}
-        docker tag dbpxy:${_VERSION} dbpxy/dbpxy-server:${_VERSION}
+        docker buildx build --platform linux/amd64 \
+          --tag dbpxy-server:${_VERSION} \
+          --build-arg VERSION=${_VERSION} \
+          --file dbpxy-server/Dockerfile dbpxy-server
+        docker save dbpxy-server:${_VERSION} -o /workspace/dbpxy.tar
     env:
       - DOCKER_BUILDKIT=1
   - id: 'scan-image-using-trivy'
@@ -97,9 +111,14 @@ steps:
     secretEnv: [ 'MAVEN_DBPXY_USERNAME', 'MAVEN_DBPXY_PASSWORD', 'MAVEN_DBPXY_GPG_PASSWORD' ]
   - id: 'push-public-docker-image'
     name: gcr.io/cloud-builders/docker
+    entrypoint: bash
     args:
-      - 'push'
-      - 'dbpxy/dbpxy-server:${_VERSION}'
+      - '-c'
+      - |
+        docker buildx build --platform linux/amd64,linux/arm64 --push \
+          --tag dbpxy/dbpxy-server:${_VERSION} \
+          --build-arg VERSION=${_VERSION} \
+          --file dbpxy-server/Dockerfile dbpxy-server
 artifacts:
   mavenArtifacts:
     - repository: https://${_GCP_REGION}-maven.pkg.dev/${_GCP_PROJECT_ID}/${_MAVEN_REPOSITORY}
@@ -112,8 +131,6 @@ artifacts:
       groupId: com.dbpxy
       artifactId: dbpxy-langchain4j-lib
       version: ${_VERSION}
-images:
-  - ${_GCP_REGION}-docker.pkg.dev/${_GCP_PROJECT_ID}/${_DOCKER_REPOSITORY}/dbpxy:${_VERSION}
 availableSecrets:
   secretManager:
     - versionName: projects/${_GCP_PROJECT_ID}/secrets/DHI_IO_USERNAME/versions/1
