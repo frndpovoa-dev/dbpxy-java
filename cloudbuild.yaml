@@ -35,21 +35,28 @@ steps:
         apt-get install -y --no-install-recommends gnupg
         apt-get install -y --no-install-recommends qemu-user-static binfmt-support
         mkdir -p /workspace/.m2/repository
-        mvn clean install -q \
+
+        docker volume ls --filter "name=pack-cache-" -q | xargs -r docker volume rm
+
+        mvn clean install spring-boot:build-image \
+          -Dspring-boot.build-image.imagePlatform=linux/arm64 \
+          -Dspring-boot.build-image.imageName=dbpxy-server:${_VERSION}-arm64 \
           -Dmaven.repo.local=/workspace/.m2/repository \
           -Dmaven.test.skip=true \
           -Drevision=${_VERSION} \
           -Dgpg.passphrase="$${MAVEN_DBPXY_GPG_PASSWORD}"
-        mvn spring-boot:build-image -q \
+
+        docker volume ls --filter "name=pack-cache-" -q | xargs -r docker volume rm
+
+        mvn clean install spring-boot:build-image \
           -Dspring-boot.build-image.imagePlatform=linux/amd64 \
           -Dspring-boot.build-image.imageName=dbpxy-server:${_VERSION}-amd64 \
           -Dmaven.repo.local=/workspace/.m2/repository \
           -Dmaven.test.skip=true \
           -Drevision=${_VERSION} \
           -Dgpg.passphrase="$${MAVEN_DBPXY_GPG_PASSWORD}"
-        mvn spring-boot:build-image \
-          -Dspring-boot.build-image.imagePlatform=linux/arm64 \
-          -Dspring-boot.build-image.imageName=dbpxy-server:${_VERSION}-arm64 \
+
+        mvn clean install -q \
           -Dmaven.repo.local=/workspace/.m2/repository \
           -Dmaven.test.skip=true \
           -Drevision=${_VERSION} \
