@@ -25,6 +25,17 @@ steps:
       - |
         echo "$${MAVEN_DBPXY_GPG_KEY}" | gpg --batch --import
     secretEnv: [ 'MAVEN_DBPXY_GPG_KEY' ]
+  - id: 'install-qemu'
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - '-c'
+      - |
+        set -e
+        apt-get update
+        apt-get install -y --no-install-recommends qemu-user-static binfmt-support
+        mountpoint -q /proc/sys/fs/binfmt_misc || mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
+        service binfmt-support start || systemctl start binfmt-support || true
   - id: 'build-backend-using-maven'
     name: ${_GCP_REGION}-docker.pkg.dev/${_GCP_PROJECT_ID}/${_DOCKER_REPOSITORY}-remote/maven:3.9-amazoncorretto-25-debian
     entrypoint: bash
@@ -33,8 +44,14 @@ steps:
       - |
         apt-get update
         apt-get install -y --no-install-recommends gnupg
-        apt-get install -y --no-install-recommends qemu-user-static binfmt-support
+
         mkdir -p /workspace/.m2/repository
+
+        uname -m
+        ls -la /proc/sys/fs/binfmt_misc/
+
+        mvn dependency:tree --no-transfer-progress \
+          -Dmaven.repo.local=/workspace/.m2/repository
 
         docker volume ls --filter "name=pack-cache-" -q | xargs -r docker volume rm
 
@@ -123,8 +140,6 @@ steps:
     args:
       - '-c'
       - |
-        apt-get update
-        apt-get install -y --no-install-recommends qemu-user-static binfmt-support
         docker buildx build --platform linux/amd64,linux/arm64 --push \
           --tag dbpxy/dbpxy-server:${_VERSION} \
           --build-arg VERSION=${_VERSION} \
