@@ -33,20 +33,23 @@ steps:
       - |
         apt-get update
         apt-get install -y --no-install-recommends gnupg
+        apt-get install -y qemu-user-static binfmt-support
+        findmnt binfmt_misc
+        update-binfmts --display | grep -A 5 -i aarch64
         mkdir -p /workspace/.m2/repository
         mvn clean install -q \
           -Dmaven.repo.local=/workspace/.m2/repository \
           -Dmaven.test.skip=true \
           -Drevision=${_VERSION} \
           -Dgpg.passphrase="$${MAVEN_DBPXY_GPG_PASSWORD}"
-        mvn spring-boot:build-image -q \
+        mvn spring-boot:build-image \
           -Dspring-boot.build-image.imagePlatform=linux/amd64 \
           -Dspring-boot.build-image.imageName=dbpxy-server:${_VERSION}-amd64 \
           -Dmaven.repo.local=/workspace/.m2/repository \
           -Dmaven.test.skip=true \
           -Drevision=${_VERSION} \
           -Dgpg.passphrase="$${MAVEN_DBPXY_GPG_PASSWORD}"
-        mvn spring-boot:build-image -q \
+        mvn spring-boot:build-image \
           -Dspring-boot.build-image.imagePlatform=linux/arm64 \
           -Dspring-boot.build-image.imageName=dbpxy-server:${_VERSION}-arm64 \
           -Dmaven.repo.local=/workspace/.m2/repository \
@@ -115,6 +118,9 @@ steps:
     args:
       - '-c'
       - |
+        apt-get update
+        apt-get install -y qemu-user-static binfmt-support
+        docker run --rm --platform linux/arm64 alpine uname -m
         docker buildx build --platform linux/amd64,linux/arm64 --push \
           --tag dbpxy/dbpxy-server:${_VERSION} \
           --build-arg VERSION=${_VERSION} \
