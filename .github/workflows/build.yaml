@@ -13,17 +13,18 @@ jobs:
       - name: Git checkout
         uses: actions/checkout@v7
 
-      # begin build tool & cache
+      # Setup build tools and cache
+      - name: Set up Docker buildx
+        uses: docker/setup-buildx-action@v4
       - name: Setup JDK
         uses: actions/setup-java@v5
         with:
           java-version: '25'
           distribution: corretto
-          architecture: x64
       - name: Setup Go
         uses: actions/setup-go@v6
         with:
-          go-version: '1.26'
+          go-version: '1.27'
       - name: .m2/repository cache
         uses: actions/cache@v6
         env:
@@ -44,14 +45,24 @@ jobs:
         uses: google-github-actions/get-secretmanager-secrets@v3
         with:
           secrets: |-
-            docker-repository:projects/${{secrets.GCP_PROJECT_ID}}/locations/${{secrets.GCP_REGION}}/secrets/DOCKER_REPOSITORY
-            maven-repository:projects/${{secrets.GCP_PROJECT_ID}}/locations/${{secrets.GCP_REGION}}/secrets/MAVEN_REPOSITORY
             snyk-token:projects/${{secrets.GCP_PROJECT_ID}}/locations/${{secrets.GCP_REGION}}/secrets/SNYK_TOKEN
+            dockerhub-dbpxy-username:projects/${{secrets.GCP_PROJECT_ID}}/secrets/DOCKERHUB_DBPXY_USERNAME/versions/latest
+            dockerhub-dbpxy-password:projects/${{secrets.GCP_PROJECT_ID}}/secrets/DOCKERHUB_DBPXY_PASSWORD/versions/latest
+            maven-dbpxy-gpg-key:projects/${{secrets.GCP_PROJECT_ID}}/secrets/MAVEN_DBPXY_GPG_KEY/versions/1
+            maven-dbpxy-gpg-password:projects/${{secrets.GCP_PROJECT_ID}}/secrets/MAVEN_DBPXY_GPG_PASSWORD/versions/1
+            maven-dbpxy-username:projects/${{secrets.GCP_PROJECT_ID}}/secrets/MAVEN_DBPXY_USERNAME/versions/latest
+            maven-dbpxy-password:projects/${{secrets.GCP_PROJECT_ID}}/secrets/MAVEN_DBPXY_PASSWORD/versions/latest
+
+      - name: Docker Hub auth
+        uses: docker/login-action@v3
+        with:
+          username: ${{steps.secret-manager.outputs.dockerhub-dbpxy-username}}
+          password: ${{steps.secret-manager.outputs.dockerhub-dbpxy-password}}
 
       - name: Set app version
-        run: echo "APP_VERSION=$(cat version.txt | tr -d \"[:space:]\" | sed 's/#.*//')" >> $GITHUB_ENV
+        run: echo "APP_VERSION=$(cat version.txt | tr -d '[:space:]' | sed 's/#.*//')" >> $GITHUB_ENV
 
-      # begin scanning for vulnerabilities
+      # Scan for vulnerabilities
       - name: List dependencies
         run: mvn dependency:tree --no-transfer-progress
       - name: Setup Snyk
@@ -63,7 +74,7 @@ jobs:
           SNYK_TOKEN: ${{steps.secret-manager.outputs.snyk-token}}
       # end
 
-      # preparing ssl certificates
+      # Generate testing SSL certificates
       - name: Generate testing SSL key/cert files
         run: |
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
@@ -71,51 +82,80 @@ jobs:
             -out $CERTS_DIR/cert.pem \
             -config $CERTS_DIR/localhost.cnf-template
         env:
-          CERTS_DIR: dbpxy-server/src/main/resources/certs
+          CERTS_DIR: dbpxy-server/src/test/resources/certs
       # end
 
-      # preparing gpg key
-      - name: Generate testing GPG key
-        run: |
-              gpg --batch --generate-key <<EOF
-              Key-Type: RSA
-              Key-Length: 4096
-              Subkey-Type: RSA
-              Subkey-Length: 4096
-              Name-Real: Testing Only
-              Name-Email: testing-only@localhost
-              Expire-Date: 1d
-              Passphrase: testing-only
-              EOF
-      # end
-
-      # begin testing
+      # Run tests
       - name: Compile all using default JDK and client libraries using JDK 11
-        run: mvn clean install -q -Dmaven.test.skip=false -Drevision=$APP_VERSION -Dclient.java.version=11 -Dgpg.passphrase="testing-only"
+        run: |
+          mvn clean install -q \
+            -Dmaven.test.skip=false \
+            -Drevision=$APP_VERSION \
+            -Dclient.java.version=11 \
+            -Dgpg.skip=true
       - name: Compile all using default JDK
-        run: mvn clean install -q -Dmaven.test.skip=false -Drevision=$APP_VERSION -Dgpg.passphrase="testing-only"
-      # end
-
+        run: |
+          mvn clean install -q \
+            -Dmaven.test.skip=false \
+            -Drevision=$APP_VERSION \
+            -Dgpg.skip=true
       - name: Clean up
         run: |
           mvn clean
-          rm $CERTS_DIR/key.pem
-          rm $CERTS_DIR/cert.pem
+          rm -f $CERTS_DIR/key.pem
+          rm -f $CERTS_DIR/cert.pem
         env:
-          CERTS_DIR: dbpxy-server/src/main/resources/certs
+          CERTS_DIR: dbpxy-server/src/test/resources/certs
+      # end
 
-      - name: Setup gcloud
-        uses: google-github-actions/setup-gcloud@v3
-        with:
-          version: latest
-          install_components: core
-
-      - name: Publish artifacts
+      # Build multi-platform Docker images
+      - name: Preparing Docker image for arm64 platform
         run: |
-          chmod +x ./publish.sh
-          ./publish.sh -v $APP_VERSION \
-            -a ${{secrets.GCP_SVC_ACCOUNT}} \
-            -p ${{secrets.GCP_PROJECT_ID}} \
-            -r ${{secrets.GCP_REGION}} \
-            -m ${{steps.secret-manager.outputs.maven-repository}} \
-            -d ${{steps.secret-manager.outputs.docker-repository}}
+          mvn clean install spring-boot:build-image -q \
+            --projects=dbpxy-version,dbpxy-server \
+            --also-make \
+            -Dspring-boot.build-image.imagePlatform=linux/arm64 \
+            -Dspring-boot.build-image.imageName=dbpxy-server:$APP_VERSION-arm64 \
+            -Dmaven.test.skip=true \
+            -Drevision=$APP_VERSION \
+            -Dgpg.skip=true
+      - name: Preparing Docker image for amd64 platform
+        run: |
+          mvn clean install spring-boot:build-image -q \
+            --projects=dbpxy-version,dbpxy-server \
+            --also-make \
+            -Dspring-boot.build-image.imagePlatform=linux/amd64 \
+            -Dspring-boot.build-image.imageName=dbpxy-server:$APP_VERSION-amd64 \
+            -Dmaven.test.skip=true \
+            -Drevision=$APP_VERSION \
+            -Dgpg.skip=true
+      # end
+
+      # Import production GPG key
+      - name: Import GPG key
+        run: |
+          echo "${{steps.secret-manager.outputs.maven-dbpxy-gpg-key}}" | gpg --batch --import
+      # end
+
+      # Deploy Maven artifacts and Docker images
+      - name: Build & deploy Maven artifacts
+        run: |
+          mvn clean install deploy -q \
+            --projects=dbpxy-version,dbpxy-lib \
+            --also-make \
+            -s settings.xml \
+            -Dmaven.test.skip=true \
+            -Drevision=$APP_VERSION \
+            -Dgpg.passphrase="${{steps.secret-manager.outputs.maven-dbpxy-gpg-password}}"
+        env:
+          MAVEN_DBPXY_USERNAME: ${{steps.secret-manager.outputs.maven-dbpxy-username}}
+          MAVEN_DBPXY_PASSWORD: ${{steps.secret-manager.outputs.maven-dbpxy-password}}
+      - name: Build & deploy Docker images
+        run: |
+          docker buildx build --push \
+            --platform linux/amd64,linux/arm64 \
+            --tag dbpxy/dbpxy-server:$APP_VERSION \
+            --build-arg VERSION=$APP_VERSION \
+            --file dbpxy-server/Dockerfile \
+            dbpxy-server
+      # end
