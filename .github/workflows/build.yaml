@@ -54,7 +54,7 @@ jobs:
             maven-dbpxy-password:projects/${{secrets.GCP_PROJECT_ID}}/secrets/MAVEN_DBPXY_PASSWORD/versions/latest
 
       - name: Docker Hub auth
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           username: ${{steps.secret-manager.outputs.dockerhub-dbpxy-username}}
           password: ${{steps.secret-manager.outputs.dockerhub-dbpxy-password}}
