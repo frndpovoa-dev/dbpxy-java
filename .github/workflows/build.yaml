@@ -35,13 +35,13 @@ jobs:
           restore-keys: ${{runner.os}}-build-${{env.CACHE_NAME}}-
       # end
 
-      - name: Google auth
+      - name: GCP auth
         uses: google-github-actions/auth@v3
         with:
           credentials_json: ${{secrets.GCP_CREDENTIALS}}
 
       - id: secret-manager
-        name: Get secrets
+        name: Get GCP secrets
         uses: google-github-actions/get-secretmanager-secrets@v3
         with:
           secrets: |-
@@ -74,7 +74,7 @@ jobs:
       # end
 
       # Run tests
-      - name: List dependencies
+      - name: List Maven dependencies
         run: mvn dependency:tree --no-transfer-progress
       - name: Compile all using default JDK and client libraries using JDK 11
         run: |
