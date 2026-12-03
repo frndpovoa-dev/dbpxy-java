@@ -93,7 +93,7 @@ jobs:
         uses: snyk/actions/setup@master
       - name: Snyk test
         run: |
-          snyk test --all-projects --dev --severity-threshold=high -- -Drevision=$APP_VERSION
+          snyk test --file=pom.xml --maven-aggregate-project --severity-threshold=high -- -Drevision="$APP_VERSION"
         env:
           SNYK_TOKEN: ${{steps.secret-manager.outputs.snyk-token}}
       - name: Clean up
@@ -113,26 +113,6 @@ jobs:
           sudo mountpoint -q /proc/sys/fs/binfmt_misc || sudo mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
           sudo service binfmt-support start || sudo systemctl start binfmt-support || true
           ls /proc/sys/fs/binfmt_misc/ | grep -i qemu
-      - name: Preparing Docker image for arm64 platform
-        run: |
-          mvn clean install spring-boot:build-image \
-            --projects=dbpxy-version,dbpxy-server \
-            --also-make \
-            -Dspring-boot.build-image.imagePlatform=linux/arm64 \
-            -Dspring-boot.build-image.imageName=dbpxy-server:$APP_VERSION-arm64 \
-            -Dmaven.test.skip=true \
-            -Drevision=$APP_VERSION \
-            -Dgpg.skip=true
-      - name: Preparing Docker image for amd64 platform
-        run: |
-          mvn clean install spring-boot:build-image \
-            --projects=dbpxy-version,dbpxy-server \
-            --also-make \
-            -Dspring-boot.build-image.imagePlatform=linux/amd64 \
-            -Dspring-boot.build-image.imageName=dbpxy-server:$APP_VERSION-amd64 \
-            -Dmaven.test.skip=true \
-            -Drevision=$APP_VERSION \
-            -Dgpg.skip=true
       # end
 
       # Import production GPG key
@@ -156,6 +136,24 @@ jobs:
           MAVEN_DBPXY_PASSWORD: ${{steps.secret-manager.outputs.maven-dbpxy-password}}
       - name: Build & deploy Docker images
         run: |
+          mvn clean install spring-boot:build-image \
+            --projects=dbpxy-version,dbpxy-server \
+            --also-make \
+            -Dspring-boot.build-image.imagePlatform=linux/arm64 \
+            -Dspring-boot.build-image.imageName=dbpxy-server:$APP_VERSION-arm64 \
+            -Dmaven.test.skip=true \
+            -Drevision=$APP_VERSION \
+            -Dgpg.skip=true
+
+          mvn clean install spring-boot:build-image \
+            --projects=dbpxy-version,dbpxy-server \
+            --also-make \
+            -Dspring-boot.build-image.imagePlatform=linux/amd64 \
+            -Dspring-boot.build-image.imageName=dbpxy-server:$APP_VERSION-amd64 \
+            -Dmaven.test.skip=true \
+            -Drevision=$APP_VERSION \
+            -Dgpg.skip=true
+
           docker buildx build --push \
             --platform linux/amd64,linux/arm64 \
             --tag dbpxy/dbpxy-server:$APP_VERSION \
