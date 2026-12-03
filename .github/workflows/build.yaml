@@ -14,8 +14,17 @@ jobs:
         uses: actions/checkout@v7
 
       # Setup build tools and cache
+      - name: Start local registry
+        run: docker run --rm -d -p 5000:5000 registry:3
       - name: Set up Docker buildx
         uses: docker/setup-buildx-action@v4
+        with:
+          buildkitd-config-inline: | 
+            [registry."localhost:5000"] 
+              http = true 
+              insecure = true
+          driver-opts: |
+            network=host
       - name: Setup JDK
         uses: actions/setup-java@v5
         with:
@@ -76,14 +85,14 @@ jobs:
       # Run tests
       - name: List Maven dependencies
         run: mvn dependency:tree --no-transfer-progress
-      - name: Test using default JDK and client libraries using JDK 11
+      - name: Test server using default JDK and client libraries using JDK 11
         run: |
           mvn clean install -q \
             -Dmaven.test.skip=false \
             -Drevision=$APP_VERSION \
             -Dclient.java.version=11 \
             -Dgpg.skip=true
-      - name: Test using default JDK
+      - name: Test all using default JDK
         run: |
           mvn clean install -q \
             -Dmaven.test.skip=false \
@@ -121,8 +130,8 @@ jobs:
           echo "${{steps.secret-manager.outputs.maven-dbpxy-gpg-key}}" | gpg --batch --import
       # end
 
-      # Deploy Maven artifacts and Docker images
-      - name: Build & deploy Maven artifacts
+      # Publish Maven artifacts and Docker images
+      - name: Build and publish Maven artifacts
         run: |
           mvn clean install deploy -q \
             --projects=dbpxy-version,dbpxy-lib \
@@ -134,12 +143,8 @@ jobs:
         env:
           MAVEN_DBPXY_USERNAME: ${{steps.secret-manager.outputs.maven-dbpxy-username}}
           MAVEN_DBPXY_PASSWORD: ${{steps.secret-manager.outputs.maven-dbpxy-password}}
-      - name: Build & deploy Docker images
+      - name: Build and publish Docker images
         run: |
-          docker run --rm -d -p 5000:5000 registry:3
-
-          docker buildx create --config buildkitd.toml
-          
           mvn clean install spring-boot:build-image -q \
             --projects=dbpxy-version,dbpxy-server \
             --also-make \
@@ -162,7 +167,7 @@ jobs:
           docker push localhost:5000/dbpxy-server:$APP_VERSION-amd64
 
           docker buildx build --push \
-            --platform linux/amd64,linux/arm64 \
+            --platform linux/arm64,linux/amd64 \
             --tag dbpxy/dbpxy-server:$APP_VERSION \
             --build-arg VERSION=$APP_VERSION \
             --file dbpxy-server/Dockerfile \
