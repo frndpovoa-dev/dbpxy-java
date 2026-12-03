@@ -62,18 +62,6 @@ jobs:
       - name: Set app version
         run: echo "APP_VERSION=$(cat version.txt | tr -d '[:space:]' | sed 's/#.*//')" >> $GITHUB_ENV
 
-      # Scan for vulnerabilities
-      - name: List dependencies
-        run: mvn dependency:tree --no-transfer-progress
-      - name: Setup Snyk
-        uses: snyk/actions/setup@master
-      - name: Snyk test
-        run: |
-          snyk test --all-projects --dev --severity-threshold=high
-        env:
-          SNYK_TOKEN: ${{steps.secret-manager.outputs.snyk-token}}
-      # end
-
       # Generate testing SSL certificates
       - name: Generate testing SSL key/cert files
         run: |
@@ -86,6 +74,8 @@ jobs:
       # end
 
       # Run tests
+      - name: List dependencies
+        run: mvn dependency:tree --no-transfer-progress
       - name: Compile all using default JDK and client libraries using JDK 11
         run: |
           mvn clean install -q \
@@ -99,6 +89,13 @@ jobs:
             -Dmaven.test.skip=false \
             -Drevision=$APP_VERSION \
             -Dgpg.skip=true
+      - name: Setup Snyk
+        uses: snyk/actions/setup@master
+      - name: Snyk test
+        run: |
+          snyk test --all-projects --dev --severity-threshold=high
+        env:
+          SNYK_TOKEN: ${{steps.secret-manager.outputs.snyk-token}}
       - name: Clean up
         run: |
           mvn clean
@@ -109,9 +106,16 @@ jobs:
       # end
 
       # Build multi-platform Docker images
+      - name: Installing QEMU for multi-platform builds
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends qemu-user-static binfmt-support
+          mountpoint -q /proc/sys/fs/binfmt_misc || mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
+          service binfmt-support start || systemctl start binfmt-support || true
+          ls /proc/sys/fs/binfmt_misc/ | grep -i qemu
       - name: Preparing Docker image for arm64 platform
         run: |
-          mvn clean install spring-boot:build-image -q \
+          mvn clean install spring-boot:build-image \
             --projects=dbpxy-version,dbpxy-server \
             --also-make \
             -Dspring-boot.build-image.imagePlatform=linux/arm64 \
@@ -121,7 +125,7 @@ jobs:
             -Dgpg.skip=true
       - name: Preparing Docker image for amd64 platform
         run: |
-          mvn clean install spring-boot:build-image -q \
+          mvn clean install spring-boot:build-image \
             --projects=dbpxy-version,dbpxy-server \
             --also-make \
             -Dspring-boot.build-image.imagePlatform=linux/amd64 \
