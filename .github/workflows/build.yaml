@@ -93,7 +93,7 @@ jobs:
         uses: snyk/actions/setup@master
       - name: Snyk test
         run: |
-          snyk test --all-projects --dev --severity-threshold=high
+          snyk test --all-projects --dev --severity-threshold=high -- -Drevision=$APP_VERSION
         env:
           SNYK_TOKEN: ${{steps.secret-manager.outputs.snyk-token}}
       - name: Clean up
@@ -108,10 +108,10 @@ jobs:
       # Build multi-platform Docker images
       - name: Installing QEMU for multi-platform builds
         run: |
-          apt-get update
-          apt-get install -y --no-install-recommends qemu-user-static binfmt-support
-          mountpoint -q /proc/sys/fs/binfmt_misc || mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
-          service binfmt-support start || systemctl start binfmt-support || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user-static binfmt-support
+          sudo mountpoint -q /proc/sys/fs/binfmt_misc || sudo mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
+          sudo service binfmt-support start || sudo systemctl start binfmt-support || true
           ls /proc/sys/fs/binfmt_misc/ | grep -i qemu
       - name: Preparing Docker image for arm64 platform
         run: |
